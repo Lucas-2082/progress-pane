@@ -60,26 +60,44 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     const b = await read($, board)
     const lines = b.text.replace(/\r/g, '').split('\n')
-    // 구역마다 항목 수 (「없음」은 빼고) → 제목 옆에 (N개)
-    const count = (at: number) => {
-      let n = 0
-      for (let i = at + 1; i < lines.length && !/^#+\s/.test(lines[i]); i++)
-        if (/^\s*[-*]\s/.test(lines[i]) && !/^\s*[-*]\s+없음\s*$/.test(lines[i])) n++
-      return n
-    }
+    // 루카스님 11/28: 아래 패널을 가로로 세 칸으로 나눠 보여 준다 (12/1부터 시작 | 종료/결정대기 | 할일). 진행상황.md 의 「# 작업표」 줄을 쓴다.
+    const t = lines.findIndex(l => /^#+\s.*작업표/.test(l))
+    const rows: string[][] = []
+    if (t >= 0) for (let i = t + 1; i < lines.length && !/^#+\s/.test(lines[i]); i++)
+      if (/^\s*[-*]\s/.test(lines[i])) rows.push(lines[i].replace(/^\s*[-*]\s+/, '').split('|').map(x => x.trim()))
+    // 루카스님 11/28 「종료는 아래로」: 진행중 → 중단·결정대기 → 끝난 일 순서 (같은 무리 안은 최신 번호가 위)
+    const rank = (r: string[]) => /진행/.test(r[2] ?? '') || !(r[2] ?? '') ? 0 : /중단|실패/.test(r[2] ?? '') || (r[3] ?? '') ? 1 : 2
+    rows.sort((x, y) => rank(x) - rank(y) || (+y[0] || 0) - (+x[0] || 0))
+    const col = (title: string, items: { text: string, color?: string }[]) => (
+      <Box flexDirection="column" width="33%" paddingRight={1}>
+        <Text weight="bold" color="warning">■ {title} ({items.filter(x => x.text).length})</Text>
+        {items.map(x => <Text color={x.color as any} wrap="truncate-end">{x.text || ' '}</Text>)}
+      </Box>)
+    const no = (r: string[]) => (r[0] ? r[0] + '.' : '')
+    // 루카스님 12/1: 세 칸을 「시작 | 종료/결정대기 | 할일」로. 📌 메모·작업대기 줄과 「# 다음 할 일」 항목은 할일 칸으로.
+    const isTodo = (r: string[]) => /📌/.test(r[1] ?? '') || /^작업대기/.test(r[2] ?? '')
+    const work = rows.filter(r => !isTodo(r))
+    const start = work.map(r => ({ text: no(r) + (r[1] ?? '') }))
+    const end = work.map(r => {
+      const v = [r[2], r[3]].filter(Boolean).join(' / ')
+      return { text: v ? no(r) + v : '', color: /중단|실패/.test(v) ? 'error' : /진행/.test(v) ? 'success' : r[3] ? 'warning' : undefined }
+    })
+    const n = lines.findIndex(l => /^#+\s.*다음 할 일/.test(l))
+    const next: string[] = []
+    if (n >= 0) for (let i = n + 1; i < lines.length && !/^#+\s/.test(lines[i]); i++)
+      if (/^\s*[-*]\s/.test(lines[i])) next.push(lines[i].replace(/^\s*[-*]\s+/, '').trim())
+    const todo = [
+      ...rows.filter(isTodo).map(r => ({ text: no(r) + (r[1] ?? '').replace(/^📌\s*메모:\s*/, '') + (r[3] ? ' / ' + r[3] : ''), color: 'warning' })),
+      ...next.map(x => ({ text: '· ' + x })),
+    ]
     return (
       <Box flexDirection="column">
-        {b.text.trim() === '' && <Text dimColor>{FILE} 이(가) 비어 있거나 없어요.</Text>}
-        {lines.map((line, i) => {
-          if (/^#+\s/.test(line)) {
-            const n = count(i)
-            const isRun = line.includes('돌아가는')
-            return <Text color={isRun && n > 0 ? 'success' : 'warning'} weight="bold">{line.replace(/^#+\s*/, '■ ')} ({n}개)</Text>
-          }
-          if (/^\s*[-*]\s/.test(line)) return <Text>{line.replace(/^(\s*)[-*]\s/, '$1· ')}</Text>
-          if (line.trim() === '') return <Text> </Text>
-          return <Text dimColor>{line}</Text>
-        })}
+        {rows.length === 0 && <Text dimColor>{FILE} 에 「# 작업표」 줄이 없어요.</Text>}
+        <Box flexDirection="row">
+          {col('시작', start)}
+          {col('종료 / 결정대기', end)}
+          {col('할일', todo)}
+        </Box>
         {b.mtimeMs > 0 && <Text dimColor>— 고친 시각 {hhmm(b.mtimeMs)}</Text>}
       </Box>
     )
